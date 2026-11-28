@@ -8,7 +8,7 @@ import json, threading
 
 class IPCEvent:
 
-    def __init__(self, id, service, action, headers, payload):
+    def __init__(self, id: int, service: str, action: str, headers: dict, payload: str):
         self.id = id
         self.service = service
         self.action = action
@@ -19,9 +19,8 @@ class IPC:
     """
     Speaks the MDCS Stream protocol.
 
-    Request:  <ID> <SERVICE> <ACTION>\\n [Header-Count]\\n Key: Value\\n [Length]\\n<Payload>\\n
-    Response: <ID> <STATUS> <STATUS_CODE>\\n [Header-Count]\\n Key: Value\\n [Length]\\n
-        <Payload>\\n
+    Req: <ID> <SERVICE> <ACTION>\\n[Header-Count]\\nKey:Value\\n[Length]\\n<Payload>\\n
+    Res: <ID> <STATUS> <STATUS_CODE>\\n[Header-Count]\\nKey:Value\\n[Length]\\n<Payload>\\n
     """
 
     def start(self): self._thread.start()
@@ -73,7 +72,7 @@ class IPC:
         for _ in range(header_count):
             raw = self._readline().decode("utf-8")
 
-            if ":" not in raw: raise ValueError(f"Invalid header: {raw!r}")
+            if ':' not in raw: raise ValueError(f"Invalid header: {raw!r}")
 
             key, value = raw.split(":", 1)
             headers[key.strip()] = value.strip()
@@ -119,13 +118,13 @@ class IPC:
     def _find_response(self, event: IPCEvent) -> any:
         # A list is consumed one item per occurrence of the same action.
 
-        if event.action not in self.responses:
+        if event.action not in self.resps:
             raise KeyError(
                 f"No test response configured for request "
                 f"{event.service}/{event.action} (id={event.id})"
             )
         
-        value = self.responses[event.action]
+        value = self.resps[event.action]
 
         if isinstance(value, list):
 
@@ -156,9 +155,9 @@ class IPC:
             try: self.process.stdin.close()
             except OSError: pass
 
-    def __init__(self, process: subprocess.Popen, responses):
+    def __init__(self, process: subprocess.Popen, resps: dict):
         self.process = process
-        self.responses = responses
+        self.resps = resps
 
         self.events = []
         self.protocol_errors = []

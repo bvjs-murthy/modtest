@@ -1,11 +1,6 @@
-import json, os, subprocess, time
-from chks import evaluate_assertions, http_check
+import json, os, subprocess, time, logging
+import utils, chks
 from ipc import IPC
-
-from utils import (
-    command_from, make_temp_dir, remove_tree, render, run_command,
-    wait_for_port, write_text, log,
-)
 
 STATUS = {
     0: "SUCCESS", 1: "FAILURE", 2: "BAD_REQUEST", 3: "BAD_STATE",
@@ -41,46 +36,39 @@ class Result:
 class Suite:
 
     def run_prereqs(self):
-        r = self.root
 
         for pre in self.config.get("prerequisites", []):
-            log("Info", f"Running prerequisite: {pre.get('name', 'unknown prerequisite')}\n")
+            self.log.info("Running prerequisite: %s", {pre.get('name', 'unknown prerequisite')})
 
             if pre.get("command"):
 
                 if pre.get("persistent"):
-                    cmd = command_from(render(pre["command"], r, r, r))
-                    cwd = render(pre.get("cwd", r), r, r, r)
+                    cmd = utils.getcmd(pre["command"])
+
                     env = os.environ.copy()
+                    env.update({str(k): str(v) for k, v in pre.get("env", {}).items()})
 
-                    env.update({
-                        str(k): str(v) for k, v in render(pre.get("env", {}), r, r, r).items()
-                    })
-
-                    os.makedirs(self.result_dir, exist_ok=True)
-                    
-                    self.ser_log_han = open(
-                        os.path.join(self.result_dir, "server.log"), "w", encoding="utf-8"
-                    )
-
+                    # We need somehing to drain the stdout pipe. We can't ignore them either. We
+                    # can take them out and store in memory, if we don't want to clutter parent's
+                    # pipes
                     self.ser_proc = subprocess.Popen(
-                        cmd, cwd=cwd, env=env,
+                        cmd, cwd=self.root, env=env,
                         stdin=subprocess.DEVNULL,
-                        stdout=self.ser_log_han,
+                        stdout=subprocess.PIPE,
                         stderr=subprocess.STDOUT,
-                    )
+                    ) # wip
 
                     ready = pre.get("ready")
 
                     if ready and ready.get("type") == "port":
 
-                        wait_for_port(
+                        utils.wait_for_port(
                             ready.get("host", "127.0.0.1"),
                             int(ready["port"]),
                             float(ready.get("timeout", 10)),
                         )
 
-                else: run_command(pre, r, r, r)
+                else: utils.run_cmd(pre)
 
             if pre.get("wait"): time.sleep(float(pre["wait"]))
 
@@ -97,62 +85,36 @@ class Suite:
             self.ser_log_han = None
 
     def run_case(self, case):
-        name = case["name"]
         start = time.perf_counter()
-        case_dir = make_temp_dir("mdcs-test-")
-        app_data = os.path.join(case_dir, "config", "MDCS")
-        os.makedirs(app_data, exist_ok=True)
 
-        expected = case.get("expected", {})
-        expected_exit = expected.get("exit_code")
+        name = case["name"]
+
+                ### from here
+
+        expt = case.get("expected", {})
+        expt_exit = expt.get("exit_code")
         timeout = float(case.get("timeout", self.config.get("timeout", 20)))
-
-        os.makedirs(self.res_dir, exist_ok=True)
-        log_path = os.path.join(self.res_dir, f"{name}.log")
 
         errors = []
         process = None
         ipc = None
 
         try:
-            # Per-case isolation: Core honors XDG_CONFIG_HOME on Linux.
             env = os.environ.copy()
-            env["XDG_CONFIG_HOME"] = os.path.join(case_dir, "config")
+            env.update({ str(k): str(v) for k, v in case.get("env", {}).items() })
 
-            env.update({
-                str(k): str(v)
-                    for k, v in render(case.get("env", {}), self.root, case_dir, app_data).items()
-            })
-
-            for setup in case.get("setup", []): run_command(setup, self.root, case_dir, app_data)
+            for setup in case.get("setup", []): utils.run_cmd(setup, self.root)
 
             if case.get("process", True):
                 app = case.get("application", self.config.get("application"))
 
                 if not app: raise ValueError("No application definition found")
 
-                application_path = render(app.get("path", ""), self.root, case_dir, app_data)
-                command_template = command_from(case.get("command", app.get("command")))
-                args_text = " ".join(str(x) for x in case.get("args", []))
-
-                command = [
-                    render(
-                        x.replace("{application}", application_path).replace("{args}", args_text),
-                        self.root,
-                        case_dir,
-                        app_data
-                    ) for x in command_template
-                ]
-
-                cwd = render(
-                    case.get("cwd", app.get("cwd", self.root)),
-                    self.root,
-                    case_dir,
-                    app_data
-                )
+                cmd = utils.getcmd(case.get("command", app.get("command")))
+                args_txt = " ".join(str(x) for x in case.get("args", []))
 
                 process = subprocess.Popen(
-                    command, cwd=cwd, env=env,
+                    cmd, cwd=self.root, env=env,
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
@@ -160,9 +122,9 @@ class Suite:
                 )
 
                 inp = case.get("input", {})
-                responses = inp.get("responses", dict()) if isinstance(inp, dict) else dict()
+                resp = inp.get("responses", dict()) if isinstance(inp, dict) else dict()
 
-                ipc = IPC(process, responses)
+                ipc = IPC(process, resp)
                 ipc.start()
 
                 try: process.wait(timeout=timeout)
@@ -178,17 +140,14 @@ class Suite:
                 errors.extend(f"IPC: {x}" for x in ipc.protocol_errors)
                 actual_exit = process.returncode
 
-                if expected_exit is not None and actual_exit != int(expected_exit):
+                if expt_exit is not None and actual_exit != int(expt_exit):
                     errors.append(
-                        f"exit code: expected {expected_exit} "
-                        f"({STATUS.get(int(expected_exit), 'UNKNOWN')}), "
+                        f"exit code: expected {expt_exit} "
+                        f"({STATUS.get(int(expt_exit), 'UNKNOWN')}), "
                         f"got {actual_exit} ({STATUS.get(actual_exit, 'UNKNOWN')})"
                     )
 
-                errors.extend(evaluate_assertions(
-                    expected.get("assert", {}),
-                    self.root, case_dir, app_data, ipc.events)
-                )
+                errors.extend(chks.eval_asserts(expt.get("assert", {}), self.root, ipc.events))
 
             else:
                 write_text(
@@ -232,7 +191,7 @@ class Suite:
     def run(self):
         suite = self.config.get("test_name", self.config.get("name", "Test Suite"))
 
-        log("Info", f"Initializing {suite}")
+        self.log.info("Initializing %s", suite)
 
         try:
             self.run_prereqs()
@@ -240,13 +199,13 @@ class Suite:
 
             if not cases: raise ValueError("No test cases found")
 
-            for index, case in enumerate(cases, start=1):
+            for i, case in enumerate(cases, start=1):
                 
                 if str(case.get("status", "")).lower() in ("wip", "skip", "skipped"):
-                    print(f"[{index:02d}/{len(cases):02d}] {case['name']} ... " + warn("SKIP"))
+                    self.log.warning(f"Skipping case [{i:03d}/{len(cases):03d}] {case['name']}")
                     continue
 
-                print(f"[{index:02d}/{len(cases):02d}] {case['name']} ...", end="", flush=True)
+                self.log.info(f"Running case [{i:03d}/{len(cases):03d}] {case['name']}")
                 result = self.run_case(case)
                 self.results.append(result)
 
@@ -308,14 +267,12 @@ class Suite:
 
         return 0 if failed == 0 else 1
 
-    def __init__(self, config: dict, conf_path: str):
+    def __init__(self, config: dict, log: logging.Logger):
         self.config = config
-        self.conf_path = conf_path
+        self.log = log
 
         # Commands for all the cases and prereqs will be executed wrt cwd.
         self.root = os.path.realpath(os.getcwd())
-        self.result_dir = os.path.join(self.root, "results", str(time.time()))
 
         self.results = []
-        self.ser_proc = None
-        self.ser_log_han = None
+        self.ser_proc = None # Need to make a list to accomodate multiple persistent processes.

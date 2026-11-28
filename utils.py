@@ -1,33 +1,20 @@
-import os, socket, subprocess, time, sys, shlex
+import os, socket, subprocess, time, shlex, logging, sys
 
-def log(level: str, msg: str):
-    cur = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-    ms = int((time.time() % 1) * 1000)
-    tstamp = f"{cur}.{ms:03d}"
+def loginit() -> logging.Logger:
+    log = logging.getLogger()
+    erhandle = logging.StreamHandler(sys.stderr)
 
-    entry = f"{tstamp} | {level}: {msg}"
+    fmt = logging.Formatter(
+        "%(asctime)s.%(msecs)03d | %(levelname)s: %(message)s", datefmt="%H:%M:%S"
+    )
 
-    sys.stderr.write(entry)
+    erhandle.setFormatter(fmt)
+    log.addHandler(erhandle)
+    log.propagate = False
 
-def render(value: any, root: str, case_dir: str, app_data: str) -> any:
+    return log
 
-    if isinstance(value, str):
-        return (
-            value.replace("{root}", root)
-                .replace("{case_dir}", case_dir)
-                .replace("{app_data}", app_data)
-                .replace("{sep}", os.pathsep)
-        )
-    
-    if isinstance(value, list):
-        return [render(x, root, case_dir, app_data) for x in value]
-    
-    if isinstance(value, dict):
-        return {k: render(v, root, case_dir, app_data) for k, v in value.items()}
-    
-    return value
-
-def command_from(spec: any) -> any:
+def getcmd(spec: any) -> list:
 
     if isinstance(spec, str): return shlex.split(spec)
     
@@ -35,17 +22,13 @@ def command_from(spec: any) -> any:
 
     raise ValueError(f"Invalid command: {spec!r}")
 
-def run_command(spec: dict, root: str, case_dir: str, app_data: str, check=True):
-    cmd = command_from(render(spec["command"], root, case_dir, app_data))
-    cwd = render(spec.get("cwd", root), root, case_dir, app_data)
+def run_cmd(spec: dict, root: str, check=True):
+    cmd = getcmd(spec["command"])
+
     env = os.environ.copy()
+    env.update({ str(k): str(v) for k, v in spec.get("env", {}).items() })
 
-    env.update({
-        str(k): str(v)
-            for k, v in render(spec.get("env", {}), root, case_dir, app_data).items()
-    })
-
-    result = subprocess.run(cmd, cwd=cwd, env=env, text=True, capture_output=True)
+    result = subprocess.run(cmd, cwd=root, env=env, text=True, capture_output=True)
 
     if check and result.returncode != 0:
 
@@ -115,10 +98,10 @@ def remove_tree(path):
     try: os.rmdir(path)
     except OSError: pass
 
-def read_text(path):
+def read_text(path: str) -> str:
 
     with open(path, "r", encoding="utf-8") as f: return f.read()
 
-def write_text(path, text):
+def write_text(path: str, text: str) -> str:
 
     with open(path, "w", encoding="utf-8") as f: f.write(text)

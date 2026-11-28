@@ -7,24 +7,24 @@ import json, os
 from utils import render, read_text
 from http import http_request
 
-def deep_equal(actual, expected, path="$"):
+def deep_equal(actual, expt, path="$"):
     
-    if isinstance(expected, dict):
+    if isinstance(expt, dict):
 
         if not isinstance(actual, dict):
             return [f"{path}: expected object, got {type(actual).__name__}"]
         
         errors = []
 
-        for key, value in expected.items():
+        for key, value in expt.items():
 
             if key not in actual: errors.append(f"{path}.{key}: missing")
             else: errors.extend(deep_equal(actual[key], value, f"{path}.{key}"))
 
         return errors
     
-    if actual != expected:
-        return [f"{path}: expected {expected!r}, got {actual!r}"]
+    if actual != expt:
+        return [f"{path}: expected {expt!r}, got {actual!r}"]
     
     return []
 
@@ -90,8 +90,8 @@ def http_check(spec, root, case_dir, app_data):
 
     return (not errors, "; ".join(errors) if errors else f"HTTP {status}")
 
-def file_assertion(spec, root, case_dir, app_data):
-    path = render(spec["path"], root, case_dir, app_data)
+def file_assertion(spec: dict) -> list:
+    path = render["path"]
     errors = []
 
     exists = os.path.exists(path)
@@ -113,24 +113,23 @@ def file_assertion(spec, root, case_dir, app_data):
 
     if "json_path" in spec:
 
-        for expression, expected in spec["json_path"].items():
-            found, value = get_json_path(actual, expression)
+        for expr, expt in spec["json_path"].items():
+            found, value = get_json_path(actual, expr)
 
             if not found:
-                errors.append(f"{path}:{expression}: not found")
+                errors.append(f"{path}:{expr}: not found")
 
-            elif value != expected:
-                errors.append(f"{path}:{expression}: expected {expected!r}, got {value!r}")
+            elif value != expt:
+                errors.append(f"{path}:{expr}: expected {expt!r}, got {value!r}")
 
     return errors
 
-def evaluate_assertions(assertions, root, case_dir, app_data, events):
+def eval_asserts(asserts: dict, root: str, events: list):
     errors = []
 
-    for spec in assertions.get("files", []):
-        errors.extend(file_assertion(spec, root, case_dir, app_data))
+    for spec in asserts.get("files", []): errors.extend(file_assertion(spec, root))
 
-    for spec in assertions.get("ipc", []):
+    for spec in asserts.get("ipc", []):
         matches = [
             e for e in events
             if e.service == spec.get("service", e.service)

@@ -1,5 +1,5 @@
 import json, os, sys
-from utils import read_text, log
+import utils
 from suite import Suite
 
 USAGE = """Run MDCS module as a black-box integration/system test suite.
@@ -38,8 +38,8 @@ def pargs(argv: list) -> str:
     
     return json_path
 
-def load_config(path: str) -> dict:
-    data = json.loads(read_text(path))
+def getconfig(path: str) -> dict:
+    data = json.loads(utils.read_text(path))
 
     if isinstance(data, list):
 
@@ -54,23 +54,24 @@ def load_config(path: str) -> dict:
     return data
 
 def main():
+    log = utils.loginit()
 
     try: json_path = pargs(sys.argv[1:])
 
     except ValueError as exc:
-        log("Critical", exc)
+        log.critical(exc)
         return 2
 
     path = os.path.realpath(json_path)
 
     if not os.path.exists(path):
-        log("Critical", f"Test file not found: {path}\n")
+        log.critical("Test file not found: %s", path)
         return 2
 
-    try: return Suite(config=load_config(path), conf_path=path).run()
+    try: return Suite(config=getconfig(path), log=log).run()
 
     except Exception as e:
-        log("Critical", f"Failed to run test suite: {e}\n")
+        log.critical("Failed to run test suite: %s", e)
         return 2
 
 if __name__ == "__main__": raise SystemExit(main())
