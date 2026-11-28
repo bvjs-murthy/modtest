@@ -1,0 +1,5 @@
+# Devl related meta
+.vscode/
+
+# Build or auxil
+__pycache__/
