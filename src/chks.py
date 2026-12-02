@@ -4,10 +4,9 @@ HTTP server checks, file assertions and IPC assertions.
 """
 
 import json, os
-from utils import render, read_text
-from http import http_request
+import utils, net
 
-def deep_equal(actual, expt, path="$"):
+def json_audit(actual, expt, path="$"):
     
     if isinstance(expt, dict):
 
@@ -19,7 +18,7 @@ def deep_equal(actual, expt, path="$"):
         for key, value in expt.items():
 
             if key not in actual: errors.append(f"{path}.{key}: missing")
-            else: errors.extend(deep_equal(actual[key], value, f"{path}.{key}"))
+            else: errors.extend(json_audit(actual[key], value, f"{path}.{key}"))
 
         return errors
     
@@ -28,8 +27,8 @@ def deep_equal(actual, expt, path="$"):
     
     return []
 
-def get_json_path(data, expression):
-    expr = expression.strip()
+def getjsonval(data: dict, expr: str) -> tuple:
+    expr = expr.strip()
 
     if expr.startswith("$."): expr = expr[2:]
     elif expr == "$": return True, data
@@ -38,24 +37,20 @@ def get_json_path(data, expression):
 
     for part in expr.split("."):
 
-        if isinstance(cur, dict) and part in cur:cur = cur[part]
+        if isinstance(cur, dict) and part in cur: cur = cur[part]
         else: return False, None
 
     return True, cur
 
-def http_check(spec, root, case_dir, app_data):
+def http_check(spec: dict) -> tuple[bool, str]:
     method = str(spec.get("method", "GET")).upper()
-    url = render(spec["url"], root, case_dir, app_data)
+    url = spec["url"]
     body = spec.get("body")
 
     data = None
-    headers = {
-        str(k): str(v)
-            for k, v in render(spec.get("headers", {}), root, case_dir, app_data).items()
-    }
+    headers = { str(k): str(v) for k, v in spec.get("headers", {}).items() }
 
-    if "raw_body" in spec:
-        data = str(spec["raw_body"]).encode("utf-8")
+    if "raw_body" in spec: data = str(spec["raw_body"]).encode("utf-8")
 
     elif body is not None:
         data = json.dumps(body).encode("utf-8")
@@ -63,35 +58,30 @@ def http_check(spec, root, case_dir, app_data):
         if not any(k.lower() == "content-type" for k in headers):
             headers["Content-Type"] = "application/json"
 
-    status, _resp_headers, raw = http_request(
+    status, _resp_headers, raw = net.http_req(
         method, url, headers, data, float(spec.get("timeout", 5))
     )
 
     text = raw.decode("utf-8", errors="replace")
-    expected = spec.get("expect", {})
+    expt = spec.get("expect", {})
     errors = []
 
-    if "status" in expected and status != int(expected["status"]):
-        errors.append(f"HTTP status: expected {expected['status']}, got {status}")
+    if "status" in expt and status != int(expt["status"]):
+        errors.append(f"HTTP status: expected {expt['status']}, got {status}")
 
-    if "contains" in expected and str(expected["contains"]) not in text:
-        errors.append(f"body does not contain {expected['contains']!r}")
+    if "contains" in expt and str(expt["contains"]) not in text:
+        errors.append(f"body does not contain {expt['contains']!r}")
 
-    if "json" in expected:
+    if "json" in expt:
 
-        try:
-            actual_json = json.loads(text)
-
-        except ValueError as exc:  # JSONDecodeError subclasses ValueError
-            errors.append(f"response is not JSON: {exc}")
-
-        else:
-            errors.extend(deep_equal(actual_json, expected["json"]))
+        try: actual_json = json.loads(text)
+        except ValueError as exc: errors.append(f"response is not JSON: {exc}")
+        else: errors.extend(json_audit(actual_json, expt["json"]))
 
     return (not errors, "; ".join(errors) if errors else f"HTTP {status}")
 
-def file_assertion(spec: dict) -> list:
-    path = render["path"]
+def file_assert(spec: dict) -> list:
+    path = spec["path"]
     errors = []
 
     exists = os.path.exists(path)
@@ -105,35 +95,31 @@ def file_assertion(spec: dict) -> list:
 
     if "json" in spec or "json_path" in spec:
 
-        try: actual = json.loads(read_text(path))
+        try: actual = json.loads(utils.read_text(path))
         except Exception as exc: return [f"{path}: invalid JSON: {exc}"]
 
-    if "json" in spec:
-        errors.extend(deep_equal(actual, spec["json"]))
+    if "json" in spec: errors.extend(json_audit(actual, spec["json"]))
 
     if "json_path" in spec:
 
         for expr, expt in spec["json_path"].items():
-            found, value = get_json_path(actual, expr)
+            found, value = getjsonval(actual, expr)
 
-            if not found:
-                errors.append(f"{path}:{expr}: not found")
-
-            elif value != expt:
-                errors.append(f"{path}:{expr}: expected {expt!r}, got {value!r}")
+            if not found: errors.append(f"{path}:{expr}: not found")
+            elif value != expt: errors.append(f"{path}:{expr}: expected {expt!r}, got {value!r}")
 
     return errors
 
-def eval_asserts(asserts: dict, root: str, events: list):
+def eval_asserts(asserts: dict, root: str, events: list) -> list:
     errors = []
 
-    for spec in asserts.get("files", []): errors.extend(file_assertion(spec, root))
+    for spec in asserts.get("files", []): errors.extend(file_assert(spec, root))
 
     for spec in asserts.get("ipc", []):
         matches = [
             e for e in events
             if e.service == spec.get("service", e.service)
-            and e.action == spec.get("action", e.action)
+                and e.action == spec.get("action", e.action)
         ]
 
         if "count" in spec and len(matches) != int(spec["count"]):
@@ -143,12 +129,18 @@ def eval_asserts(asserts: dict, root: str, events: list):
             )
 
         if "payload_contains" in spec:
-            needle = str(spec["payload_contains"])
-            
-            if not any(needle in e.payload.decode("utf-8", errors="replace") for e in matches):
-                errors.append(
-                    f"IPC {spec.get('service')}/{spec.get('action')}: "
-                    f"no payload contained {needle!r}"
-                )
+            needles = spec["payload_contains"]
+
+            if isinstance(needles, str): needles = [needles]
+
+            payloads = [e.payload.decode("utf-8", errors="replace") for e in matches]
+
+            for needle in needles:
+
+                if not any(needle in payload for payload in payloads):
+                    errors.append(
+                        f"IPC {spec.get('service')}/{spec.get('action')}: "
+                        f"no payload contained {needle!r}"
+                    )
 
     return errors

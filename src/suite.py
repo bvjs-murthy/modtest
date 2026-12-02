@@ -1,4 +1,4 @@
-import json, os, subprocess, time, logging
+import json, os, subprocess, time, logging, sys
 import utils, chks
 from ipc import IPC
 
@@ -84,13 +84,10 @@ class Suite:
             self.ser_log_han.close()
             self.ser_log_han = None
 
-    def run_case(self, case):
+    def run_case(self, case: dict) -> Result:
         start = time.perf_counter()
 
         name = case["name"]
-
-                ### from here
-
         expt = case.get("expected", {})
         expt_exit = expt.get("exit_code")
         timeout = float(case.get("timeout", self.config.get("timeout", 20)))
@@ -111,7 +108,6 @@ class Suite:
                 if not app: raise ValueError("No application definition found")
 
                 cmd = utils.getcmd(case.get("command", app.get("command")))
-                args_txt = " ".join(str(x) for x in case.get("args", []))
 
                 process = subprocess.Popen(
                     cmd, cwd=self.root, env=env,
@@ -149,20 +145,14 @@ class Suite:
 
                 errors.extend(chks.eval_asserts(expt.get("assert", {}), self.root, ipc.events))
 
-            else:
-                write_text(
-                    log_path,
-                    f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] "
-                    "[HARNESS] process execution disabled; HTTP/server checks only.\n"
-                )
+            else: self.log.info("Process execution disabled; HTTP/server checks only.")
 
             for check in case.get("server_checks", []):
-                passed, message = http_check(check, self.root, case_dir, app_data)
+                passed, msg = chks.http_check(check, self.root)
 
-                if not passed: errors.append(f"server: {message}")
+                if not passed: errors.append(f"server: {msg}")
 
-            for cleanup in case.get("cleanup", []):
-                run_command(cleanup, self.root, case_dir, app_data, check=True)
+            for cleanup in case.get("cleanup", []): utils.run_cmd(cleanup, self.root, check=True)
 
         except Exception as exc:
             errors.append(f"harness error: {type(exc).__name__}: {exc}")
@@ -173,8 +163,6 @@ class Suite:
                 process.kill()
                 process.wait()
 
-            remove_tree(case_dir)
-
         elapsed = time.perf_counter() - start
         actual_exit = process.returncode if process is not None else None
 
@@ -183,7 +171,7 @@ class Suite:
             passed=not errors,
             elapsed=elapsed,
             actual_exit=actual_exit,
-            expected_exit=int(expected_exit) if expected_exit is not None else None,
+            expected_exit=int(expt_exit) if expt_exit is not None else None,
             exit_meaning=STATUS.get(actual_exit, "UNKNOWN"),
             errors=errors,
         )
@@ -210,44 +198,29 @@ class Suite:
                 self.results.append(result)
 
                 if result.passed:
-                    print(
-                        " " + ok("PASS") + f"  {result.elapsed:.3f}s"
-                        f"  exit={result.actual_exit} {result.exit_meaning}"
+                    self.log.info(
+                        f" PASS {result.elapsed:.3f}s exit={result.actual_exit} {result.exit_meaning}"
                     )
 
                 else:
-                    print(" " + fail("FAIL") + f"  {result.elapsed:.3f}s")
+                    self.log.info(f" FAIL {result.elapsed:.3f}s")
 
-                    for error in result.errors: print("       " + fail("↳ " + error))
-
-                if self.verbose:
-                    print("       " + dim("log: " + os.path.join(self.res_dir, f"{case['name']}.log")))
+                    for error in result.errors: self.log.error(f"\t- {error}")
         
         finally: self.stop_prereqs()
 
         return self._report(suite)
 
-    def _report(self, suite_name):
+    def _report(self, suite_name: str) -> int:
         passed = sum(1 for r in self.results if r.passed)
         failed = len(self.results) - passed
-        total_time = sum(r.elapsed for r in self.results)
-
-        print(dim("─" * 72))
-        print(
-            f"Tests: {len(self.results)}   " + ok(f"Passed: {passed}") + "   "
-            + (fail(f"Failed: {failed}") if failed else f"Failed: {failed}")
-            + f"   Time: {total_time:.3f}s"
-        )
-
-        summary_path = os.path.join(self.res_dir, "summary.json")
-        os.makedirs(self.res_dir, exist_ok=True)
         
-        write_text(summary_path, json.dumps({
+        report = {
             "suite": suite_name,
             "passed": passed,
             "failed": failed,
             "total": len(self.results),
-            "time_seconds": round(total_time, 6),
+            "time_s": round(sum(r.elapsed for r in self.results), 6),
             "tests": [
                 {
                     "name": r.name,
@@ -257,13 +230,18 @@ class Suite:
                     "actual_exit_meaning": r.exit_meaning,
                     "expected_exit_code": r.expected_exit,
                     "errors": r.errors,
-                }
-                for r in self.results
+                } for r in self.results
             ],
-        }, indent=2))
+        }
 
-        print("Result: " + (ok("PASS") if failed == 0 else fail("FAIL")) + f"  {dim(summary_path)}")
-        print()
+        out = sys.stdout
+
+        sys.stdout('-' * 72 + "\n")
+        sys.stdout(f"Tests: {report['total']}\tPassed: {report['passed']}\tFailed: {report['failed']}\n")
+        out.write(f"Duration: {report['time_s']:.6f}s\n")
+
+        out.write("\n")
+        out.flush()
 
         return 0 if failed == 0 else 1
 

@@ -69,35 +69,6 @@ def make_temp_dir(prefix):
         
         except FileExistsError: continue
 
-def remove_tree(path):
-
-    if not os.path.lexists(path): return
-
-    if os.path.islink(path) or not os.path.isdir(path):
-
-        try: os.remove(path)
-        except OSError: pass
-
-        return
-    
-    for dirpath, dirnames, filenames in os.walk(path, topdown=False):
-
-        for name in filenames:
-            try: os.remove(os.path.join(dirpath, name))
-            except OSError: pass
-
-        for name in dirnames:
-            full = os.path.join(dirpath, name)
-
-            try:
-                if os.path.islink(full): os.remove(full)
-                else: os.rmdir(full)
-
-            except OSError: pass
-
-    try: os.rmdir(path)
-    except OSError: pass
-
 def read_text(path: str) -> str:
 
     with open(path, "r", encoding="utf-8") as f: return f.read()

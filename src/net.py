@@ -16,12 +16,12 @@ def _dechunk(data):
 
     return bytes(out)
 
-def http_request(method, url, headers, data, timeout):
+def http_req(method: str, url: str, headers: dict, data: str, timeout: float) -> tuple[int, dict, str]:
     
     if not url.startswith("http://"):
         raise ValueError(f"only http:// URLs are supported: {url!r}")
 
-    rest = url[len("http://"):]
+    rest = url[7:]
     hostport, _, path = rest.partition("/")
     path = "/" + path
     host, _, port_text = hostport.partition(":")
