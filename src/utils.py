@@ -23,7 +23,7 @@ def getcmd(spec: any) -> list:
     raise ValueError(f"Invalid command: {spec!r}")
 
 def run_cmd(spec: dict, root: str, check=True):
-    cmd = getcmd(spec["command"])
+    cmd = getcmd(spec["cmd"])
 
     env = os.environ.copy()
     env.update({ str(k): str(v) for k, v in spec.get("env", {}).items() })
@@ -48,26 +48,9 @@ def wait_for_port(host, port, timeout):
             with socket.create_connection((host, port), timeout=0.4):
                 return
             
-        except OSError: time.sleep(0.15)
+        except OSError: time.sleep(0.15) # A small timeout helps to not constantly ping for port
 
     raise TimeoutError(f"{host}:{port} did not become ready in {timeout:.1f}s")
-
-_tmp_counter = 0
-
-def make_temp_dir(prefix):
-    global _tmp_counter
-    base = os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP") or "/tmp"
-    os.makedirs(base, exist_ok=True)
-
-    while True:
-        _tmp_counter += 1
-        path = os.path.join(base, f"{prefix}{os.getpid()}-{_tmp_counter}-{time.time_ns()}")
-
-        try:
-            os.makedirs(path)
-            return path
-        
-        except FileExistsError: continue
 
 def read_text(path: str) -> str:
 

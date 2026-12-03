@@ -1,4 +1,4 @@
-import json, os, subprocess, time, logging, sys
+import os, subprocess, time, logging, sys
 import utils, chks
 from ipc import IPC
 
@@ -15,38 +15,29 @@ STATUS = {
 
 class Result:
 
-    def __init__(
-        self,
-        name: str,
-        passed: bool,
-        elapsed: float,
-        actual_exit=None,
-        expected_exit=None,
-        exit_meaning="UNKNOWN",
-        errors=None
-    ):
+    def __init__(self, name: str, pas: bool, elaps: float, actexit, exptexit, exitmean: str, errs: list):
         self.name = name
-        self.passed = passed
-        self.elapsed = elapsed
-        self.actual_exit = actual_exit
-        self.expected_exit = expected_exit
-        self.exit_meaning = exit_meaning
-        self.errors = errors if errors is not None else []
+        self.passed = pas
+        self.elapsed = elaps
+        self.actexit = actexit
+        self.exptexit = exptexit
+        self.exitmean = exitmean
+        self.errors = errs if errs is not None else []
 
 class Suite:
 
     def run_prereqs(self):
 
-        for pre in self.config.get("prerequisites", []):
+        for pre in self.config.get("prereqs", []):
             self.log.info("Running prerequisite: %s", {pre.get('name', 'unknown prerequisite')})
 
-            if pre.get("command"):
+            if pre.get("cmd"):
 
                 if pre.get("persistent"):
-                    cmd = utils.getcmd(pre["command"])
+                    cmd = utils.getcmd(pre["cmd"])
 
                     env = os.environ.copy()
-                    env.update({str(k): str(v) for k, v in pre.get("env", {}).items()})
+                    env.update({ str(k): str(v) for k, v in pre.get("env", {}).items() })
 
                     # We need somehing to drain the stdout pipe. We can't ignore them either. We
                     # can take them out and store in memory, if we don't want to clutter parent's
@@ -60,8 +51,7 @@ class Suite:
 
                     ready = pre.get("ready")
 
-                    if ready and ready.get("type") == "port":
-
+                    if ready and ready.get("type") == "port": 
                         utils.wait_for_port(
                             ready.get("host", "127.0.0.1"),
                             int(ready["port"]),
@@ -73,6 +63,7 @@ class Suite:
             if pre.get("wait"): time.sleep(float(pre["wait"]))
 
     def stop_prereqs(self):
+        # This needs to be modified to accomodate multiple server/persistent processes.
 
         if self.ser_proc is not None and self.ser_proc.poll() is None:
             self.ser_proc.terminate()
@@ -168,18 +159,22 @@ class Suite:
 
         return Result(
             name=name,
-            passed=not errors,
-            elapsed=elapsed,
-            actual_exit=actual_exit,
-            expected_exit=int(expt_exit) if expt_exit is not None else None,
-            exit_meaning=STATUS.get(actual_exit, "UNKNOWN"),
-            errors=errors,
+            pas=not errors,
+            elaps=elapsed,
+            actexit=actual_exit,
+            exptexit=int(expt_exit) if expt_exit is not None else None,
+            exitmean=STATUS.get(actual_exit, "UNKNOWN"),
+            errs=errors,
         )
 
-    def run(self):
-        suite = self.config.get("test_name", self.config.get("name", "Test Suite"))
+    def run(self) -> int:
+        """
+        Performs prerequisites, sets up the environment for the test, runs the cases and reports
+        errors to stderr, returns exit status.
+        """
 
-        self.log.info("Initializing %s", suite)
+        suite = self.config.get("suite", self.config.get("name", "Test Suite"))
+        self.log.info("Initializing %s...", suite)
 
         try:
             self.run_prereqs()
@@ -209,38 +204,38 @@ class Suite:
         
         finally: self.stop_prereqs()
 
-        return self._report(suite)
+        return self._report()
 
-    def _report(self, suite_name: str) -> int:
+    def _report(self) -> int:
         passed = sum(1 for r in self.results if r.passed)
         failed = len(self.results) - passed
+        total = len(self.results)
+        time_s = round(sum(r.elapsed for r in self.results), 6)
         
-        report = {
-            "suite": suite_name,
-            "passed": passed,
-            "failed": failed,
-            "total": len(self.results),
-            "time_s": round(sum(r.elapsed for r in self.results), 6),
-            "tests": [
-                {
-                    "name": r.name,
-                    "passed": r.passed,
-                    "elapsed_seconds": round(r.elapsed, 6),
-                    "actual_exit_code": r.actual_exit,
-                    "actual_exit_meaning": r.exit_meaning,
-                    "expected_exit_code": r.expected_exit,
-                    "errors": r.errors,
-                } for r in self.results
-            ],
-        }
+        # report = {
+        #     "suite": suite_name,
+        #     "passed": passed,
+        #     "failed": failed,
+        #     "total": len(self.results),
+        #     "time_s": round(sum(r.elapsed for r in self.results), 6),
+        #     "tests": [
+        #         {
+        #             "name": r.name,
+        #             "passed": r.passed,
+        #             "elapsed_seconds": round(r.elapsed, 6),
+        #             "actual_exit_code": r.actual_exit,
+        #             "actual_exit_meaning": r.exit_meaning,
+        #             "expected_exit_code": r.expected_exit,
+        #             "errors": r.errors,
+        #         } for r in self.results
+        #     ],
+        # }
 
         out = sys.stdout
 
-        sys.stdout('-' * 72 + "\n")
-        sys.stdout(f"Tests: {report['total']}\tPassed: {report['passed']}\tFailed: {report['failed']}\n")
-        out.write(f"Duration: {report['time_s']:.6f}s\n")
+        sys.stdout(f"\nTests: {total}\tPassed: {passed}\tFailed: {failed}\n")
+        out.write(f"Duration: {time_s:.6f}s\n")
 
-        out.write("\n")
         out.flush()
 
         return 0 if failed == 0 else 1
@@ -253,4 +248,8 @@ class Suite:
         self.root = os.path.realpath(os.getcwd())
 
         self.results = []
-        self.ser_proc = None # Need to make a list to accomodate multiple persistent processes.
+
+        # For current version, it is expected that there will be a single server process (or the
+        # process that need to be alive throughout the testing). This needs to be changed later
+        # to accomodate multiple server processes. (Just make it a list dude...)
+        self.ser_proc = None

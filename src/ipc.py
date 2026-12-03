@@ -1,10 +1,8 @@
-"""
-Uses MDCS Stream protocol: reads module's requests from stdout, answers requests on stdin using
-canned responses from the test case.
-"""
-
 import subprocess
 import json, threading
+
+# Uses MDCS Stream protocol: reads module's requests from stdout, answers requests on stdin using
+# canned responses from the test case.
 
 class IPCEvent:
 
@@ -16,12 +14,9 @@ class IPCEvent:
         self.payload = payload
 
 class IPC:
-    """
-    Speaks the MDCS Stream protocol.
-
-    Req: <ID> <SERVICE> <ACTION>\\n[Header-Count]\\nKey:Value\\n[Length]\\n<Payload>\\n
-    Res: <ID> <STATUS> <STATUS_CODE>\\n[Header-Count]\\nKey:Value\\n[Length]\\n<Payload>\\n
-    """
+    # Speaks the MDCS Stream protocol.
+    # Req: <ID> <SERVICE> <ACTION>\\n[Header-Count]\\nKey:Value\\n[Length]\\n<Payload>\\n
+    # Res: <ID> <STATUS> <STATUS_CODE>\\n[Header-Count]\\nKey:Value\\n[Length]\\n<Payload>\\n
 
     def start(self): self._thread.start()
 
