@@ -110,10 +110,10 @@ def file_assert(spec: dict) -> list:
 
     return errors
 
-def eval_asserts(asserts: dict, root: str, events: list) -> list:
+def eval_asserts(asserts: dict, events: list) -> list:
     errors = []
 
-    for spec in asserts.get("files", []): errors.extend(file_assert(spec, root))
+    for spec in asserts.get("files", []): errors.extend(file_assert(spec))
 
     for spec in asserts.get("ipc", []):
         matches = [

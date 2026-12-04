@@ -58,7 +58,7 @@ class Suite:
                             float(ready.get("timeout", 10)),
                         )
 
-                else: utils.run_cmd(pre)
+                else: utils.run_cmd(pre, self.root)
 
             if pre.get("wait"): time.sleep(float(pre["wait"]))
 
@@ -70,10 +70,6 @@ class Suite:
 
             try: self.ser_proc.wait(timeout=3)
             except subprocess.TimeoutExpired: self.ser_proc.kill()
-
-        if self.ser_log_han is not None:
-            self.ser_log_han.close()
-            self.ser_log_han = None
 
     def run_case(self, case: dict) -> Result:
         start = time.perf_counter()
@@ -134,12 +130,12 @@ class Suite:
                         f"got {actual_exit} ({STATUS.get(actual_exit, 'UNKNOWN')})"
                     )
 
-                errors.extend(chks.eval_asserts(expt.get("assert", {}), self.root, ipc.events))
+                errors.extend(chks.eval_asserts(expt.get("assert", {}), ipc.events))
 
             else: self.log.info("Process execution disabled; HTTP/server checks only.")
 
             for check in case.get("server_checks", []):
-                passed, msg = chks.http_check(check, self.root)
+                passed, msg = chks.http_check(check)
 
                 if not passed: errors.append(f"server: {msg}")
 
@@ -194,7 +190,7 @@ class Suite:
 
                 if result.passed:
                     self.log.info(
-                        f" PASS {result.elapsed:.3f}s exit={result.actual_exit} {result.exit_meaning}"
+                        f" PASS {result.elapsed:.3f}s exit={result.actexit} {result.exitmean}"
                     )
 
                 else:
@@ -233,7 +229,7 @@ class Suite:
 
         out = sys.stdout
 
-        sys.stdout(f"\nTests: {total}\tPassed: {passed}\tFailed: {failed}\n")
+        out.write(f"\nTests: {total}\tPassed: {passed}\tFailed: {failed}\n")
         out.write(f"Duration: {time_s:.6f}s\n")
 
         out.flush()
