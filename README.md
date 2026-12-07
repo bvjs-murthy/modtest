@@ -104,7 +104,7 @@ Refer to the [config.md](docs/config.md) for the complete configuration referenc
 
 ## Documentation
 - [Architecture Overview](docs/arch.md)
-- [Folder Structure](docs/folder-structure.md)
+- [Folder Structure](docs/tree.md)
 - [Configuration Overview](docs/config.md)
 
 ## Project Status
